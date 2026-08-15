@@ -22,7 +22,7 @@ pub fn format_markdown(
     outline: &[OutlineTarget],
     image_mode: ImageMode,
 ) -> String {
-    format_markdown_pages(pages, outline, image_mode).join("\n\n-----\n\n")
+    format_markdown_pages(pages, outline, image_mode, false).join("\n\n-----\n\n")
 }
 
 /// Render each page to its own markdown string, returning one entry per input
@@ -32,10 +32,15 @@ pub fn format_markdown(
 /// (body size, heading map, header/footer set) is still computed across all
 /// pages so a single page renders identically whether requested alone or as
 /// part of the document.
+///
+/// `keep_headers_footers` disables running-chrome suppression entirely (both
+/// the cross-page repetition set and the single-page chrome detector), so
+/// repeated headers/footers and page markers stay in the output.
 pub fn format_markdown_pages(
     pages: &[ParsedPage],
     outline: &[OutlineTarget],
     image_mode: ImageMode,
+    keep_headers_footers: bool,
 ) -> Vec<String> {
     if pages.is_empty() {
         return Vec::new();
@@ -43,7 +48,11 @@ pub fn format_markdown_pages(
 
     let body_size = compute_body_size(pages);
     let heading_map = build_heading_map(pages, body_size);
-    let header_footer = compute_header_footer_set(pages);
+    let header_footer = if keep_headers_footers {
+        Default::default()
+    } else {
+        compute_header_footer_set(pages)
+    };
 
     pages
         .iter()
@@ -68,7 +77,11 @@ pub fn format_markdown_pages(
                 .filter(|e| e.page_index == target_index)
                 .cloned()
                 .collect();
-            let chrome_indices = detect_single_page_chrome(page, body_size);
+            let chrome_indices = if keep_headers_footers {
+                Default::default()
+            } else {
+                detect_single_page_chrome(page, body_size)
+            };
             let mut blocks = classify_page_with_filters(
                 page,
                 &heading_map,
@@ -121,6 +134,7 @@ mod tests {
     fn line(text: &str, x: f32, y: f32, h: f32, size: f32) -> ProjectedLine {
         ProjectedLine {
             text: text.into(),
+            rtl: crate::bidi::is_rtl_text(text),
             bbox: Rect {
                 x,
                 y,
@@ -149,15 +163,21 @@ mod tests {
             page_number: n,
             page_width: 612.0,
             page_height: 792.0,
+            content_bounds: None,
             text: "fallback".into(),
             markdown: String::new(),
             text_items: vec![],
             projected_lines: lines,
             regions: crate::types::Region::default(),
             graphics: vec![],
+            vector_graphics: None,
             figures: vec![],
             struct_nodes: vec![],
             image_refs: vec![],
+            complexity: None,
+            annotations: None,
+            form_fields: None,
+            structure_tree: None,
         }
     }
 
@@ -197,15 +217,21 @@ mod tests {
             page_number: 1,
             page_width: 0.0,
             page_height: 0.0,
+            content_bounds: None,
             text: "hello".into(),
             markdown: String::new(),
             text_items: vec![],
             projected_lines: vec![],
             regions: crate::types::Region::default(),
             graphics: vec![],
+            vector_graphics: None,
             figures: vec![],
             struct_nodes: vec![],
             image_refs: vec![],
+            complexity: None,
+            annotations: None,
+            form_fields: None,
+            structure_tree: None,
         };
         let out = format_markdown(&[p], &[], ImageMode::Placeholder);
         assert!(out.contains("```text"));
@@ -256,7 +282,7 @@ mod tests {
         let a = page_with(1, vec![line("A page.", 50.0, 80.0, 10.0, 10.0)]);
         let b = page_with(2, vec![line("B page.", 50.0, 80.0, 10.0, 10.0)]);
         let pages = [a, b];
-        let per_page = format_markdown_pages(&pages, &[], ImageMode::Placeholder);
+        let per_page = format_markdown_pages(&pages, &[], ImageMode::Placeholder, false);
         assert_eq!(per_page.len(), 2);
         assert!(per_page[0].contains("A page."));
         assert!(per_page[1].contains("B page."));

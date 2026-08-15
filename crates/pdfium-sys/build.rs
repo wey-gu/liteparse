@@ -2,6 +2,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 const PDFIUM_RELEASE_TAG: &str = "chromium/7897";
 const PDFIUM_RELEASE_URL: &str = "https://github.com/run-llama/pdfium-binaries/releases/download";
@@ -167,11 +169,41 @@ fn download_pdfium(dest: &Path) {
     let tag_encoded = PDFIUM_RELEASE_TAG.replace('/', "%2F");
     let url = format!("{PDFIUM_RELEASE_URL}/{tag_encoded}/{asset}");
 
-    eprintln!("pdfium-sys: GET {url}");
+    let max_attempts = env::var("PDFIUM_DOWNLOAD_ATTEMPTS")
+        .ok()
+        .and_then(|raw| raw.parse::<u32>().ok())
+        .filter(|attempts| *attempts > 0)
+        .unwrap_or(5);
 
-    let response = ureq::get(&url).call().unwrap_or_else(|e| {
-        panic!("failed to download pdfium from {url}: {e}");
-    });
+    let mut last_error = String::new();
+    for attempt in 1..=max_attempts {
+        eprintln!("pdfium-sys: GET {url} (attempt {attempt}/{max_attempts})");
+        match download_pdfium_once(dest, &url) {
+            Ok(()) => return,
+            Err(err) => {
+                last_error = err;
+                let tmp = dest.with_extension("tmp");
+                if tmp.exists() {
+                    fs::remove_dir_all(&tmp).ok();
+                }
+                if attempt < max_attempts {
+                    let delay_secs = u64::from(attempt.min(5)) * 2;
+                    eprintln!(
+                        "pdfium-sys: download attempt {attempt}/{max_attempts} failed: {last_error}; retrying in {delay_secs}s"
+                    );
+                    thread::sleep(Duration::from_secs(delay_secs));
+                }
+            }
+        }
+    }
+
+    panic!("failed to download pdfium from {url} after {max_attempts} attempts: {last_error}");
+}
+
+fn download_pdfium_once(dest: &Path, url: &str) -> Result<(), String> {
+    let response = ureq::get(url)
+        .call()
+        .map_err(|e| format!("request failed: {e}"))?;
 
     let reader = response.into_body().into_reader();
     let gz = flate2::read::GzDecoder::new(reader);
@@ -182,10 +214,10 @@ fn download_pdfium(dest: &Path) {
     if tmp.exists() {
         fs::remove_dir_all(&tmp).ok();
     }
-    fs::create_dir_all(&tmp).expect("failed to create temp dir");
+    fs::create_dir_all(&tmp).map_err(|e| format!("failed to create temp dir: {e}"))?;
     archive
         .unpack(&tmp)
-        .expect("failed to extract pdfium archive");
+        .map_err(|e| format!("failed to extract pdfium archive: {e}"))?;
 
     // Fix dylib install name on macOS so @rpath resolution works
     fix_dylib_install_name(&tmp);
@@ -194,9 +226,10 @@ fn download_pdfium(dest: &Path) {
     if dest.exists() {
         fs::remove_dir_all(dest).ok();
     }
-    fs::rename(&tmp, dest).expect("failed to move pdfium to cache dir");
+    fs::rename(&tmp, dest).map_err(|e| format!("failed to move pdfium to cache dir: {e}"))?;
 
     eprintln!("pdfium-sys: cached pdfium at {}", dest.display());
+    Ok(())
 }
 
 /// On macOS, pdfium-binaries ships dylibs with install name `./libpdfium.dylib`.
@@ -269,6 +302,7 @@ fn run_bindgen(include_dir: &Path) {
             .header("wrapper.h")
             .clang_arg(format!("-I{}", include_dir.display()))
             .allowlist_function("FPDF.*")
+            .allowlist_function("FORM_.*")
             .allowlist_function("FPDFText_.*")
             .allowlist_function("FPDFPage.*")
             .allowlist_function("FPDFLink_.*")

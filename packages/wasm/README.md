@@ -52,7 +52,7 @@ if (pages.some((p) => p.needsOcr)) {
 ```
 
 `reasons` is one of `"scanned"`, `"no-text"`, `"sparse-text"`, `"embedded-images"`,
-`"garbled"`, or `"vector-text"`.
+`"garbled"`, `"vector-text"`, or `"annotation-text"`.
 
 ## Config options
 
@@ -68,6 +68,9 @@ All optional, camelCase:
 | `outputFormat` | `"json" \| "text" \| "markdown"` | `"json"` | Output format; `"markdown"` returns rendered Markdown on `result.text` |
 | `imageMode` | `"off" \| "placeholder" \| "embed"` | `"placeholder"` | How raster images are surfaced in markdown output |
 | `extractLinks` | `boolean` | `true` | Render hyperlink annotations as `[text](url)` in markdown output |
+| `extractVectorGraphics` | `boolean` | `false` | Include page-scoped shapes and merged horizontal/vertical lines |
+| `extractAnnotations` | `boolean` | `false` | Include page annotations and their metadata/geometry in structured output |
+| `extractStructureTree` | `boolean` | `false` | Include the tagged-PDF logical structure tree |
 | `preserveVerySmallText` | `boolean` | `false` | Keep tiny text that's normally filtered |
 | `password` | `string` | — | Password for protected PDFs |
 | `quiet` | `boolean` | `false` | Suppress progress logging |

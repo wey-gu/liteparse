@@ -67,6 +67,33 @@ struct PyTextItem {
     #[pyo3(get)]
     font_size: Option<f64>,
     #[pyo3(get)]
+    font_height: Option<f64>,
+    #[pyo3(get)]
+    font_ascent: Option<f64>,
+    #[pyo3(get)]
+    font_descent: Option<f64>,
+    #[pyo3(get)]
+    font_weight: Option<i32>,
+    #[pyo3(get)]
+    text_width: Option<f64>,
+    #[pyo3(get)]
+    font_is_buggy: bool,
+    #[pyo3(get)]
+    mcid: Option<i32>,
+    /// Fill color as an eight-character ARGB hex string.
+    #[pyo3(get)]
+    fill_color: Option<String>,
+    /// Stroke color as an eight-character ARGB hex string.
+    #[pyo3(get)]
+    stroke_color: Option<String>,
+    /// Raw PDF content-stream character codes for the source glyphs.
+    #[pyo3(get)]
+    char_codes: Vec<u32>,
+    /// True when the trailing source space was synthesized by PDFium.
+    #[pyo3(get)]
+    trailing_space_generated: bool,
+    /// OCR confidence score (0.0-1.0). None for native PDF text.
+    #[pyo3(get)]
     confidence: Option<f64>,
     /// Rotation in degrees (viewport space). Defaults to 0.
     #[pyo3(get)]
@@ -87,6 +114,218 @@ impl PyTextItem {
     }
 }
 
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyAnnotationRect {
+    #[pyo3(get)]
+    x: f64,
+    #[pyo3(get)]
+    y: f64,
+    #[pyo3(get)]
+    width: f64,
+    #[pyo3(get)]
+    height: f64,
+}
+
+impl PyAnnotationRect {
+    fn from_rust(rect: liteparse::types::Rect) -> Self {
+        Self {
+            x: rect.x as f64,
+            y: rect.y as f64,
+            width: rect.width as f64,
+            height: rect.height as f64,
+        }
+    }
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyDocumentAnnotation {
+    #[pyo3(get)]
+    subtype: String,
+    #[pyo3(get)]
+    contents: Option<String>,
+    #[pyo3(get)]
+    created: Option<String>,
+    #[pyo3(get)]
+    modified: Option<String>,
+    #[pyo3(get)]
+    title: Option<String>,
+    #[pyo3(get)]
+    rect: Option<PyAnnotationRect>,
+    #[pyo3(get)]
+    quadpoint_rects: Vec<PyAnnotationRect>,
+    #[pyo3(get)]
+    uri: Option<String>,
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyStructureAttribute {
+    #[pyo3(get)]
+    name: String,
+    #[pyo3(get)]
+    boolean_value: Option<bool>,
+    #[pyo3(get)]
+    number_value: Option<f64>,
+    #[pyo3(get)]
+    string_value: Option<String>,
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyStructureTreeElement {
+    #[pyo3(get)]
+    element_type: String,
+    #[pyo3(get)]
+    id: Option<String>,
+    #[pyo3(get)]
+    actual_text: Option<String>,
+    #[pyo3(get)]
+    alt_text: Option<String>,
+    #[pyo3(get)]
+    title: Option<String>,
+    #[pyo3(get)]
+    attributes: Vec<PyStructureAttribute>,
+    #[pyo3(get)]
+    marked_content_ids: Vec<i32>,
+    #[pyo3(get)]
+    children: Vec<PyStructureTreeElement>,
+    #[pyo3(get)]
+    annotations: Vec<PyDocumentAnnotation>,
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyStructureTree {
+    #[pyo3(get)]
+    roots: Vec<PyStructureTreeElement>,
+}
+
+impl PyStructureTreeElement {
+    fn from_rust(element: liteparse::types::StructureTreeElement) -> Self {
+        Self {
+            element_type: element.element_type,
+            id: element.id,
+            actual_text: element.actual_text,
+            alt_text: element.alt_text,
+            title: element.title,
+            attributes: element
+                .attributes
+                .into_iter()
+                .map(|(name, value)| {
+                    let (boolean_value, number_value, string_value) = match value {
+                        liteparse::types::StructureAttributeValue::Boolean(value) => {
+                            (Some(value), None, None)
+                        }
+                        liteparse::types::StructureAttributeValue::Number(value) => {
+                            (None, Some(f64::from(value)), None)
+                        }
+                        liteparse::types::StructureAttributeValue::String(value) => {
+                            (None, None, Some(value))
+                        }
+                    };
+                    PyStructureAttribute {
+                        name,
+                        boolean_value,
+                        number_value,
+                        string_value,
+                    }
+                })
+                .collect(),
+            marked_content_ids: element.marked_content_ids,
+            children: element.children.into_iter().map(Self::from_rust).collect(),
+            annotations: element
+                .annotations
+                .into_iter()
+                .map(PyDocumentAnnotation::from_rust)
+                .collect(),
+        }
+    }
+}
+
+impl PyDocumentAnnotation {
+    fn from_rust(annotation: liteparse::types::DocumentAnnotation) -> Self {
+        Self {
+            subtype: annotation.subtype,
+            contents: annotation.contents,
+            created: annotation.created,
+            modified: annotation.modified,
+            title: annotation.title,
+            rect: annotation.rect.map(PyAnnotationRect::from_rust),
+            quadpoint_rects: annotation
+                .quadpoint_rects
+                .into_iter()
+                .map(PyAnnotationRect::from_rust)
+                .collect(),
+            uri: annotation.uri,
+        }
+    }
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyFormField {
+    #[pyo3(get)]
+    id: String,
+    #[pyo3(get)]
+    field_type: String,
+    #[pyo3(get)]
+    page: u32,
+    #[pyo3(get)]
+    annotation_index: i32,
+    #[pyo3(get)]
+    widget_index: i32,
+    #[pyo3(get)]
+    object_number: Option<i32>,
+    #[pyo3(get)]
+    name: Option<String>,
+    #[pyo3(get)]
+    alternate_name: Option<String>,
+    #[pyo3(get)]
+    value: Option<String>,
+    #[pyo3(get)]
+    export_value: Option<String>,
+    #[pyo3(get)]
+    field_flags: i32,
+    #[pyo3(get)]
+    control_count: Option<i32>,
+    #[pyo3(get)]
+    control_index: Option<i32>,
+    #[pyo3(get)]
+    checked: Option<bool>,
+    #[pyo3(get)]
+    rect: Option<PyAnnotationRect>,
+    #[pyo3(get)]
+    options: Vec<String>,
+    #[pyo3(get)]
+    selected_options: Vec<String>,
+}
+
+impl PyFormField {
+    fn from_rust(field: liteparse::types::FormField) -> Self {
+        Self {
+            id: field.id,
+            field_type: field.field_type,
+            page: field.page,
+            annotation_index: field.annotation_index,
+            widget_index: field.widget_index,
+            object_number: field.object_number,
+            name: field.name,
+            alternate_name: field.alternate_name,
+            value: field.value,
+            export_value: field.export_value,
+            field_flags: field.field_flags,
+            control_count: field.control_count,
+            control_index: field.control_index,
+            checked: field.checked,
+            rect: field.rect.map(PyAnnotationRect::from_rust),
+            options: field.options,
+            selected_options: field.selected_options,
+        }
+    }
+}
+
 impl PyTextItem {
     fn to_rust(&self) -> liteparse::types::TextItem {
         liteparse::types::TextItem {
@@ -98,6 +337,17 @@ impl PyTextItem {
             rotation: self.rotation as f32,
             font_name: self.font_name.clone(),
             font_size: self.font_size.map(|v| v as f32),
+            font_height: self.font_height.map(|v| v as f32),
+            font_ascent: self.font_ascent.map(|v| v as f32),
+            font_descent: self.font_descent.map(|v| v as f32),
+            font_weight: self.font_weight,
+            text_width: self.text_width.map(|v| v as f32),
+            font_is_buggy: self.font_is_buggy,
+            mcid: self.mcid,
+            fill_color: self.fill_color.clone(),
+            stroke_color: self.stroke_color.clone(),
+            char_codes: self.char_codes.clone(),
+            trailing_space_generated: self.trailing_space_generated,
             confidence: self.confidence.map(|v| v as f32),
             ..Default::default()
         }
@@ -112,9 +362,46 @@ impl PyTextItem {
             height: item.height as f64,
             font_name: item.font_name,
             font_size: item.font_size.map(|v| v as f64),
-            confidence: item.confidence.map(|v| v as f64).or(Some(1.0)),
+            font_height: item.font_height.map(|v| v as f64),
+            font_ascent: item.font_ascent.map(|v| v as f64),
+            font_descent: item.font_descent.map(|v| v as f64),
+            font_weight: item.font_weight,
+            text_width: item.text_width.map(|v| v as f64),
+            font_is_buggy: item.font_is_buggy,
+            mcid: item.mcid,
+            fill_color: item.fill_color,
+            stroke_color: item.stroke_color,
+            char_codes: item.char_codes,
+            trailing_space_generated: item.trailing_space_generated,
+            confidence: item.confidence.map(|v| v as f64),
             rotation: item.rotation as f64,
             words: item.words.into_iter().map(PyWordBox::from_rust).collect(),
+        }
+    }
+
+    /// `from_rust` with the rich-metadata fields taken from the core-gated
+    /// [`liteparse::types::TextMetadata`] view, so the "what counts as text
+    /// metadata" list lives in one place instead of per binding.
+    fn from_rust_for_output(item: liteparse::types::TextItem, extract_text_metadata: bool) -> Self {
+        let meta = item.text_metadata(extract_text_metadata);
+        let (fill_color, stroke_color, char_codes) = (
+            meta.fill_color.map(str::to_owned),
+            meta.stroke_color.map(str::to_owned),
+            meta.char_codes.map(<[u32]>::to_vec),
+        );
+        Self {
+            font_height: meta.font_height.map(|v| v as f64),
+            font_ascent: meta.font_ascent.map(|v| v as f64),
+            font_descent: meta.font_descent.map(|v| v as f64),
+            font_weight: meta.font_weight,
+            text_width: meta.text_width.map(|v| v as f64),
+            font_is_buggy: meta.font_is_buggy.unwrap_or(false),
+            mcid: meta.mcid,
+            fill_color,
+            stroke_color,
+            char_codes: char_codes.unwrap_or_default(),
+            trailing_space_generated: meta.trailing_space_generated.unwrap_or(false),
+            ..Self::from_rust(item)
         }
     }
 }
@@ -129,11 +416,124 @@ struct PyParsedPage {
     #[pyo3(get)]
     height: f64,
     #[pyo3(get)]
+    content_bounds: Option<PyRect>,
+    #[pyo3(get)]
     text: String,
     #[pyo3(get)]
     markdown: String,
     #[pyo3(get)]
     text_items: Vec<PyTextItem>,
+    #[pyo3(get)]
+    complexity: Option<PyPageComplexityStats>,
+    #[pyo3(get)]
+    vector_graphics: Option<PyVectorGraphics>,
+    #[pyo3(get)]
+    annotations: Option<Vec<PyDocumentAnnotation>>,
+    #[pyo3(get)]
+    form_fields: Option<Vec<PyFormField>>,
+    #[pyo3(get)]
+    structure_tree: Option<PyStructureTree>,
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyRect {
+    #[pyo3(get)]
+    x: f64,
+    #[pyo3(get)]
+    y: f64,
+    #[pyo3(get)]
+    width: f64,
+    #[pyo3(get)]
+    height: f64,
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyVectorShape {
+    #[pyo3(get)]
+    bbox: PyRect,
+    #[pyo3(get)]
+    stroke: bool,
+    #[pyo3(get)]
+    stroke_color: Option<String>,
+    #[pyo3(get)]
+    fill: bool,
+    #[pyo3(get)]
+    fill_color: Option<String>,
+    #[pyo3(get)]
+    has_curve: bool,
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyVectorLine {
+    #[pyo3(get)]
+    x1: f64,
+    #[pyo3(get)]
+    y1: f64,
+    #[pyo3(get)]
+    x2: f64,
+    #[pyo3(get)]
+    y2: f64,
+    #[pyo3(get)]
+    stroke: bool,
+    #[pyo3(get)]
+    stroke_width: Option<f64>,
+    #[pyo3(get)]
+    stroke_color: Option<String>,
+    #[pyo3(get)]
+    fill: bool,
+    #[pyo3(get)]
+    fill_color: Option<String>,
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyVectorGraphics {
+    #[pyo3(get)]
+    shapes: Vec<PyVectorShape>,
+    #[pyo3(get)]
+    lines: Vec<PyVectorLine>,
+}
+
+impl PyVectorGraphics {
+    fn from_rust(v: liteparse::types::VectorGraphics) -> Self {
+        Self {
+            shapes: v
+                .shapes
+                .into_iter()
+                .map(|s| PyVectorShape {
+                    bbox: PyRect {
+                        x: s.bbox.x as f64,
+                        y: s.bbox.y as f64,
+                        width: s.bbox.width as f64,
+                        height: s.bbox.height as f64,
+                    },
+                    stroke: s.stroke,
+                    stroke_color: s.stroke_color,
+                    fill: s.fill,
+                    fill_color: s.fill_color,
+                    has_curve: s.has_curve,
+                })
+                .collect(),
+            lines: v
+                .lines
+                .into_iter()
+                .map(|l| PyVectorLine {
+                    x1: l.x1 as f64,
+                    y1: l.y1 as f64,
+                    x2: l.x2 as f64,
+                    y2: l.y2 as f64,
+                    stroke: l.stroke,
+                    stroke_width: l.stroke_width.map(f64::from),
+                    stroke_color: l.stroke_color,
+                    fill: l.fill,
+                    fill_color: l.fill_color,
+                })
+                .collect(),
+        }
+    }
 }
 
 #[pymethods]
@@ -150,18 +550,45 @@ impl PyParsedPage {
 }
 
 impl PyParsedPage {
-    fn from_rust(page: liteparse::types::ParsedPage) -> Self {
+    fn from_rust(page: liteparse::types::ParsedPage, extract_text_metadata: bool) -> Self {
         Self {
             page_num: page.page_number as u32,
             width: page.page_width as f64,
             height: page.page_height as f64,
+            content_bounds: page.content_bounds.as_ref().map(|b| PyRect {
+                x: b.x as f64,
+                y: b.y as f64,
+                width: b.width as f64,
+                height: b.height as f64,
+            }),
             text: page.text,
             markdown: page.markdown,
             text_items: page
                 .text_items
                 .into_iter()
-                .map(PyTextItem::from_rust)
+                .map(|item| PyTextItem::from_rust_for_output(item, extract_text_metadata))
                 .collect(),
+            complexity: page
+                .complexity
+                .as_ref()
+                .map(PyPageComplexityStats::from_rust),
+            vector_graphics: page.vector_graphics.map(PyVectorGraphics::from_rust),
+            annotations: page.annotations.map(|annotations| {
+                annotations
+                    .into_iter()
+                    .map(PyDocumentAnnotation::from_rust)
+                    .collect()
+            }),
+            form_fields: page
+                .form_fields
+                .map(|fields| fields.into_iter().map(PyFormField::from_rust).collect()),
+            structure_tree: page.structure_tree.map(|tree| PyStructureTree {
+                roots: tree
+                    .roots
+                    .into_iter()
+                    .map(PyStructureTreeElement::from_rust)
+                    .collect(),
+            }),
         }
     }
 }
@@ -175,6 +602,96 @@ struct PyParseResult {
     text: String,
     #[pyo3(get)]
     images: Vec<PyExtractedImage>,
+    #[pyo3(get)]
+    image_error_count: u32,
+    #[pyo3(get)]
+    form_type: Option<i32>,
+    #[pyo3(get)]
+    creator: Option<String>,
+    #[pyo3(get)]
+    producer: Option<String>,
+    #[pyo3(get)]
+    doc_meta: Option<PyDocumentMetadata>,
+    #[pyo3(get)]
+    xfa_packets: Option<Vec<PyXfaPacket>>,
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyDocumentMetadata {
+    #[pyo3(get)]
+    creation_date: Option<String>,
+    #[pyo3(get)]
+    mod_date: Option<String>,
+    #[pyo3(get)]
+    file_version: Option<i32>,
+    #[pyo3(get)]
+    is_encrypted: Option<bool>,
+    #[pyo3(get)]
+    security_handler_revision: Option<i32>,
+    #[pyo3(get)]
+    permissions: Option<u64>,
+    #[pyo3(get)]
+    eof_section_count: Option<u32>,
+    #[pyo3(get)]
+    startxref_count: Option<u32>,
+    #[pyo3(get)]
+    trailer_id_pair_differs: Option<bool>,
+    #[pyo3(get)]
+    raw_file_size: Option<u64>,
+    #[pyo3(get)]
+    xmp: Option<String>,
+    #[pyo3(get)]
+    xmp_truncated: Option<bool>,
+    #[pyo3(get)]
+    signature_count: Option<u32>,
+    #[pyo3(get)]
+    signature_byte_range_reaches_eof: Option<bool>,
+}
+
+impl From<liteparse::types::DocumentMetadata> for PyDocumentMetadata {
+    fn from(metadata: liteparse::types::DocumentMetadata) -> Self {
+        Self {
+            creation_date: metadata.creation_date,
+            mod_date: metadata.mod_date,
+            file_version: metadata.file_version,
+            is_encrypted: metadata.is_encrypted,
+            security_handler_revision: metadata.security_handler_revision,
+            permissions: metadata.permissions,
+            eof_section_count: metadata.eof_section_count,
+            startxref_count: metadata.startxref_count,
+            trailer_id_pair_differs: metadata.trailer_id_pair_differs,
+            raw_file_size: metadata.raw_file_size,
+            xmp: metadata.xmp,
+            xmp_truncated: metadata.xmp_truncated,
+            signature_count: metadata.signature_count,
+            signature_byte_range_reaches_eof: metadata.signature_byte_range_reaches_eof,
+        }
+    }
+}
+
+/// One raw packet from an XFA form document's `/XFA` array.
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyXfaPacket {
+    #[pyo3(get)]
+    index: u32,
+    #[pyo3(get)]
+    name: Option<String>,
+    #[pyo3(get)]
+    content_length: u32,
+    #[pyo3(get)]
+    content: Option<String>,
+}
+
+#[pymethods]
+impl PyXfaPacket {
+    fn __repr__(&self) -> String {
+        format!(
+            "XfaPacket(index={}, name={:?}, content_length={})",
+            self.index, self.name, self.content_length
+        )
+    }
 }
 
 #[pymethods]
@@ -199,12 +716,12 @@ impl PyParseResult {
 }
 
 impl PyParseResult {
-    fn from_rust(result: liteparse::parser::ParseResult) -> Self {
+    fn from_rust(result: liteparse::parser::ParseResult, extract_text_metadata: bool) -> Self {
         Self {
             pages: result
                 .pages
                 .into_iter()
-                .map(PyParsedPage::from_rust)
+                .map(|page| PyParsedPage::from_rust(page, extract_text_metadata))
                 .collect(),
             text: result.text,
             images: result
@@ -212,6 +729,22 @@ impl PyParseResult {
                 .into_iter()
                 .map(PyExtractedImage::from_rust)
                 .collect(),
+            image_error_count: result.image_error_count,
+            form_type: result.form_type,
+            creator: result.creator,
+            producer: result.producer,
+            doc_meta: result.doc_meta.map(Into::into),
+            xfa_packets: result.xfa_packets.map(|packets| {
+                packets
+                    .into_iter()
+                    .map(|packet| PyXfaPacket {
+                        index: packet.index,
+                        name: packet.name,
+                        content_length: packet.content_length,
+                        content: packet.content,
+                    })
+                    .collect()
+            }),
         }
     }
 }
@@ -222,17 +755,44 @@ struct PyExtractedImage {
     #[pyo3(get)]
     id: String,
     #[pyo3(get)]
+    name: String,
+    #[pyo3(get)]
+    path: Option<String>,
+    #[pyo3(get)]
     page: u32,
     #[pyo3(get)]
+    bbox: PyImageRect,
+    #[pyo3(get)]
+    width: u32,
+    #[pyo3(get)]
+    height: u32,
+    #[pyo3(get)]
+    rotation: f32,
+    #[pyo3(get)]
     format: String,
-    bytes_buffer: Vec<u8>,
+    #[pyo3(get)]
+    duplicate_of: Option<String>,
+    bytes_buffer: std::sync::Arc<Vec<u8>>,
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyImageRect {
+    #[pyo3(get)]
+    x: f32,
+    #[pyo3(get)]
+    y: f32,
+    #[pyo3(get)]
+    width: f32,
+    #[pyo3(get)]
+    height: f32,
 }
 
 #[pymethods]
 impl PyExtractedImage {
     #[getter]
     fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        PyBytes::new(py, &self.bytes_buffer)
+        PyBytes::new(py, self.bytes_buffer.as_slice())
     }
 
     fn __repr__(&self) -> String {
@@ -250,8 +810,20 @@ impl PyExtractedImage {
     fn from_rust(img: liteparse::types::ExtractedImage) -> Self {
         Self {
             id: img.id,
+            name: img.name,
+            path: img.path,
             page: img.page,
+            bbox: PyImageRect {
+                x: img.bbox.x,
+                y: img.bbox.y,
+                width: img.bbox.width,
+                height: img.bbox.height,
+            },
+            width: img.width,
+            height: img.height,
+            rotation: img.rotation,
             format: img.format,
+            duplicate_of: img.duplicate_of,
             bytes_buffer: img.bytes,
         }
     }
@@ -267,6 +839,39 @@ struct PyScreenshotResult {
     #[pyo3(get)]
     height: u32,
     image_buffer: Vec<u8>,
+    #[pyo3(get)]
+    is_solid_fill: bool,
+    #[pyo3(get)]
+    rects: Vec<PyScreenshotRect>,
+}
+
+/// One solid rectangle (or line) detected in a rendered page bitmap, in
+/// viewport coords (top-left origin, 72 DPI).
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
+struct PyScreenshotRect {
+    #[pyo3(get)]
+    x: f64,
+    #[pyo3(get)]
+    y: f64,
+    #[pyo3(get)]
+    width: f64,
+    #[pyo3(get)]
+    height: f64,
+    #[pyo3(get)]
+    color: String,
+    #[pyo3(get)]
+    is_line: bool,
+}
+
+#[pymethods]
+impl PyScreenshotRect {
+    fn __repr__(&self) -> String {
+        format!(
+            "ScreenshotRect(x={}, y={}, width={}, height={}, color={}, is_line={})",
+            self.x, self.y, self.width, self.height, self.color, self.is_line
+        )
+    }
 }
 
 #[pymethods]
@@ -286,6 +891,56 @@ impl PyScreenshotResult {
 
 #[pyclass(frozen, from_py_object)]
 #[derive(Clone)]
+struct PyLayoutComplexityStats {
+    #[pyo3(get)]
+    column_count: usize,
+    #[pyo3(get)]
+    ruled_table_count: usize,
+    #[pyo3(get)]
+    ruled_table_coverage: f32,
+    #[pyo3(get)]
+    text_table_run_count: usize,
+    #[pyo3(get)]
+    figure_count: usize,
+    #[pyo3(get)]
+    figure_coverage: f32,
+    #[pyo3(get)]
+    is_complex: bool,
+    #[pyo3(get)]
+    reasons: Vec<String>,
+}
+
+#[pymethods]
+impl PyLayoutComplexityStats {
+    fn __repr__(&self) -> String {
+        format!(
+            "LayoutComplexityStats(column_count={}, ruled_table_count={}, figure_coverage={:.2}, is_complex={})",
+            self.column_count, self.ruled_table_count, self.figure_coverage, self.is_complex
+        )
+    }
+}
+
+impl PyLayoutComplexityStats {
+    fn from_rust(stats: &liteparse::ocr_merge::LayoutComplexityStats) -> Self {
+        Self {
+            column_count: stats.column_count,
+            ruled_table_count: stats.ruled_table_count,
+            ruled_table_coverage: stats.ruled_table_coverage,
+            text_table_run_count: stats.text_table_run_count,
+            figure_count: stats.figure_count,
+            figure_coverage: stats.figure_coverage,
+            is_complex: stats.is_complex,
+            reasons: stats
+                .reasons
+                .iter()
+                .map(|r| r.as_str().to_string())
+                .collect(),
+        }
+    }
+}
+
+#[pyclass(frozen, from_py_object)]
+#[derive(Clone)]
 struct PyPageComplexityStats {
     #[pyo3(get)]
     page_number: usize,
@@ -295,12 +950,24 @@ struct PyPageComplexityStats {
     text_coverage: f32,
     #[pyo3(get)]
     has_substantial_images: bool,
+    /// Number of counted raster images — inline figures only; full-page
+    /// backgrounds are excluded (see `full_page_image`).
     #[pyo3(get)]
     image_block_count: usize,
+    /// Summed image-bbox area over page area, clamped to 1. Counts inline
+    /// figures only: a full-page scan raster contributes 0 here — check
+    /// `full_page_image` for that.
     #[pyo3(get)]
     image_coverage: f32,
+    /// Largest single counted image's area over page area, clamped to 1. Same
+    /// exclusion as `image_coverage`: a full-page raster contributes 0.
     #[pyo3(get)]
     largest_image_coverage: f32,
+    /// A single raster covering ≥90% of the page is present. Such full-page
+    /// backgrounds are excluded from `image_coverage`/`largest_image_coverage`
+    /// (they're not inline figures), so this flag is the only signal that
+    /// distinguishes a scan from a genuinely blank page — both otherwise
+    /// report no text and no counted images.
     #[pyo3(get)]
     full_page_image: bool,
     #[pyo3(get)]
@@ -313,6 +980,8 @@ struct PyPageComplexityStats {
     needs_ocr: bool,
     #[pyo3(get)]
     reasons: Vec<String>,
+    #[pyo3(get)]
+    layout: Option<PyLayoutComplexityStats>,
 }
 
 #[pymethods]
@@ -345,6 +1014,10 @@ impl PyPageComplexityStats {
                 .iter()
                 .map(|r| r.as_str().to_string())
                 .collect(),
+            layout: stats
+                .layout
+                .as_ref()
+                .map(PyLayoutComplexityStats::from_rust),
         }
     }
 }
@@ -382,6 +1055,48 @@ struct PyLiteParseConfig {
     quiet: bool,
     #[pyo3(get)]
     num_workers: usize,
+    #[pyo3(get)]
+    image_mode: String,
+    #[pyo3(get)]
+    extract_links: bool,
+    #[pyo3(get)]
+    keep_headers_footers: bool,
+    #[pyo3(get)]
+    extract_annotations: bool,
+    #[pyo3(get)]
+    extract_form_fields: bool,
+    #[pyo3(get)]
+    extract_structure_tree: bool,
+    #[pyo3(get)]
+    extract_xfa_packets: bool,
+    #[pyo3(get)]
+    extract_document_metadata: bool,
+    #[pyo3(get)]
+    extract_content_bounds: bool,
+    #[pyo3(get)]
+    detect_screenshot_rects: bool,
+    #[pyo3(get)]
+    render_form_fields: bool,
+    #[pyo3(get)]
+    ocr_failure_fatal: bool,
+    #[pyo3(get)]
+    ocr_hedge_delays_ms: Vec<u64>,
+    #[pyo3(get)]
+    emit_word_boxes: bool,
+    #[pyo3(get)]
+    crop_box: Option<(f32, f32, f32, f32)>,
+    #[pyo3(get)]
+    skip_diagonal_text: bool,
+    #[pyo3(get)]
+    include_complexity: bool,
+    #[pyo3(get)]
+    extract_text_metadata: bool,
+    #[pyo3(get)]
+    image_output_dir: Option<String>,
+    #[pyo3(get)]
+    extract_images: bool,
+    #[pyo3(get)]
+    extract_vector_graphics: bool,
 }
 
 #[pymethods]
@@ -418,6 +1133,34 @@ impl PyLiteParseConfig {
             password: cfg.password.clone(),
             quiet: cfg.quiet,
             num_workers: cfg.num_workers,
+            image_mode: match cfg.image_mode {
+                ImageMode::Off => "off".to_string(),
+                ImageMode::Placeholder => "placeholder".to_string(),
+                ImageMode::Embed => "embed".to_string(),
+            },
+            extract_links: cfg.extract_links,
+            keep_headers_footers: cfg.keep_headers_footers,
+            extract_annotations: cfg.extract_annotations,
+            extract_form_fields: cfg.extract_form_fields,
+            extract_structure_tree: cfg.extract_structure_tree,
+            extract_xfa_packets: cfg.extract_xfa_packets,
+            extract_document_metadata: cfg.extract_document_metadata,
+            extract_content_bounds: cfg.extract_content_bounds,
+            detect_screenshot_rects: cfg.detect_screenshot_rects,
+            render_form_fields: cfg.render_form_fields,
+            ocr_failure_fatal: cfg.ocr_failure_fatal,
+            ocr_hedge_delays_ms: cfg.ocr_hedge_delays_ms.clone(),
+            emit_word_boxes: cfg.emit_word_boxes,
+            crop_box: cfg
+                .crop_box
+                .as_ref()
+                .map(|c| (c.top, c.right, c.bottom, c.left)),
+            skip_diagonal_text: cfg.skip_diagonal_text,
+            include_complexity: cfg.include_complexity,
+            extract_text_metadata: cfg.extract_text_metadata,
+            image_output_dir: cfg.image_output_dir.clone(),
+            extract_images: cfg.extract_images,
+            extract_vector_graphics: cfg.extract_vector_graphics,
         }
     }
 }
@@ -452,12 +1195,26 @@ impl LiteParse {
         quiet = None,
         num_workers = None,
         image_mode = None,
+        extract_images = None,
+        image_output_dir = None,
         extract_links = None,
+        keep_headers_footers = None,
+        extract_annotations = None,
+        extract_form_fields = None,
+        extract_structure_tree = None,
+        extract_xfa_packets = None,
+        extract_document_metadata = None,
+        extract_content_bounds = None,
+        detect_screenshot_rects = None,
+        render_form_fields = None,
         ocr_failure_fatal = None,
         ocr_hedge_delays_ms = None,
         emit_word_boxes = None,
+        extract_text_metadata = None,
         crop_box = None,
         skip_diagonal_text = None,
+        include_complexity = None,
+        extract_vector_graphics = None,
     ))]
     fn new(
         ocr_language: Option<String>,
@@ -474,12 +1231,26 @@ impl LiteParse {
         quiet: Option<bool>,
         num_workers: Option<usize>,
         image_mode: Option<String>,
+        extract_images: Option<bool>,
+        image_output_dir: Option<String>,
         extract_links: Option<bool>,
+        keep_headers_footers: Option<bool>,
+        extract_annotations: Option<bool>,
+        extract_form_fields: Option<bool>,
+        extract_structure_tree: Option<bool>,
+        extract_xfa_packets: Option<bool>,
+        extract_document_metadata: Option<bool>,
+        extract_content_bounds: Option<bool>,
+        detect_screenshot_rects: Option<bool>,
+        render_form_fields: Option<bool>,
         ocr_failure_fatal: Option<bool>,
         ocr_hedge_delays_ms: Option<Vec<u64>>,
         emit_word_boxes: Option<bool>,
+        extract_text_metadata: Option<bool>,
         crop_box: Option<(f32, f32, f32, f32)>,
         skip_diagonal_text: Option<bool>,
+        include_complexity: Option<bool>,
+        extract_vector_graphics: Option<bool>,
     ) -> PyResult<Self> {
         let mut cfg = LiteParseConfig::default();
         if let Some(v) = ocr_language {
@@ -532,8 +1303,41 @@ impl LiteParse {
                 _ => ImageMode::Placeholder,
             };
         }
+        if let Some(v) = extract_images {
+            cfg.extract_images = v;
+        }
+        if let Some(v) = image_output_dir {
+            cfg.image_output_dir = Some(v);
+        }
         if let Some(v) = extract_links {
             cfg.extract_links = v;
+        }
+        if let Some(v) = keep_headers_footers {
+            cfg.keep_headers_footers = v;
+        }
+        if let Some(v) = extract_annotations {
+            cfg.extract_annotations = v;
+        }
+        if let Some(v) = extract_form_fields {
+            cfg.extract_form_fields = v;
+        }
+        if let Some(v) = extract_structure_tree {
+            cfg.extract_structure_tree = v;
+        }
+        if let Some(v) = extract_xfa_packets {
+            cfg.extract_xfa_packets = v;
+        }
+        if let Some(v) = extract_document_metadata {
+            cfg.extract_document_metadata = v;
+        }
+        if let Some(v) = extract_content_bounds {
+            cfg.extract_content_bounds = v;
+        }
+        if let Some(v) = detect_screenshot_rects {
+            cfg.detect_screenshot_rects = v;
+        }
+        if let Some(v) = render_form_fields {
+            cfg.render_form_fields = v;
         }
         if let Some(v) = ocr_failure_fatal {
             cfg.ocr_failure_fatal = v;
@@ -543,6 +1347,9 @@ impl LiteParse {
         }
         if let Some(v) = emit_word_boxes {
             cfg.emit_word_boxes = v;
+        }
+        if let Some(v) = extract_text_metadata {
+            cfg.extract_text_metadata = v;
         }
         if let Some((top, right, bottom, left)) = crop_box {
             cfg.crop_box = Some(CropBox {
@@ -554,6 +1361,12 @@ impl LiteParse {
         }
         if let Some(v) = skip_diagonal_text {
             cfg.skip_diagonal_text = v;
+        }
+        if let Some(v) = include_complexity {
+            cfg.include_complexity = v;
+        }
+        if let Some(v) = extract_vector_graphics {
+            cfg.extract_vector_graphics = v;
         }
 
         let inner = liteparse::parser::LiteParse::new(cfg.clone());
@@ -573,7 +1386,10 @@ impl LiteParse {
         let result = py
             .detach(|| self.runtime.block_on(self.inner.parse_input(pdf_input)))
             .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string()))?;
-        Ok(PyParseResult::from_rust(result))
+        Ok(PyParseResult::from_rust(
+            result,
+            self.config.extract_text_metadata,
+        ))
     }
 
     /// Parse a document from raw bytes.
@@ -582,7 +1398,10 @@ impl LiteParse {
         let result = py
             .detach(|| self.runtime.block_on(self.inner.parse_input(pdf_input)))
             .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string()))?;
-        Ok(PyParseResult::from_rust(result))
+        Ok(PyParseResult::from_rust(
+            result,
+            self.config.extract_text_metadata,
+        ))
     }
 
     /// Determine per-page complexity for a document at the given path. Returns
@@ -633,6 +1452,19 @@ impl LiteParse {
                     width: r.width,
                     height: r.height,
                     image_buffer: r.image_bytes,
+                    is_solid_fill: r.is_solid_fill,
+                    rects: r
+                        .rects
+                        .into_iter()
+                        .map(|rect| PyScreenshotRect {
+                            x: rect.x as f64,
+                            y: rect.y as f64,
+                            width: rect.width as f64,
+                            height: rect.height as f64,
+                            color: rect.color,
+                            is_line: rect.is_line,
+                        })
+                        .collect(),
                 })
                 .collect())
         })
@@ -656,10 +1488,52 @@ impl LiteParse {
 // Module
 // ---------------------------------------------------------------------------
 
+/// Duck-typed input for [`search_items`]. Extracts by attribute name, so it
+/// accepts both the native `PyTextItem` and the pure-Python `TextItem`
+/// dataclass that `LiteParse.parse()` hands back (see `parser.py`,
+/// `_convert_native_result`).
+#[derive(FromPyObject)]
+struct SearchInputItem {
+    text: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    #[pyo3(default)]
+    font_name: Option<String>,
+    #[pyo3(default)]
+    font_size: Option<f64>,
+    #[pyo3(default)]
+    confidence: Option<f64>,
+    #[pyo3(default)]
+    rotation: f64,
+}
+
+impl SearchInputItem {
+    fn to_rust(&self) -> liteparse::types::TextItem {
+        liteparse::types::TextItem {
+            text: self.text.clone(),
+            x: self.x as f32,
+            y: self.y as f32,
+            width: self.width as f32,
+            height: self.height as f32,
+            rotation: self.rotation as f32,
+            font_name: self.font_name.clone(),
+            font_size: self.font_size.map(|v| v as f32),
+            confidence: self.confidence.map(|v| v as f32),
+            ..Default::default()
+        }
+    }
+}
+
 /// Search text items for phrase matches, returning merged items with combined bounding boxes.
 #[pyfunction]
 #[pyo3(signature = (items, phrase, *, case_sensitive = false))]
-fn search_items(items: Vec<PyTextItem>, phrase: String, case_sensitive: bool) -> Vec<PyTextItem> {
+fn search_items(
+    items: Vec<SearchInputItem>,
+    phrase: String,
+    case_sensitive: bool,
+) -> Vec<PyTextItem> {
     let rust_items: Vec<_> = items.iter().map(|i| i.to_rust()).collect();
     let options = liteparse::search::SearchOptions {
         phrase,
@@ -682,13 +1556,105 @@ fn _liteparse(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<LiteParse>()?;
     m.add_class::<PyLiteParseConfig>()?;
     m.add_class::<PyParseResult>()?;
+    m.add_class::<PyDocumentMetadata>()?;
     m.add_class::<PyExtractedImage>()?;
+    m.add_class::<PyImageRect>()?;
     m.add_class::<PyParsedPage>()?;
     m.add_class::<PyTextItem>()?;
     m.add_class::<PyWordBox>()?;
+    m.add_class::<PyAnnotationRect>()?;
+    m.add_class::<PyDocumentAnnotation>()?;
+    m.add_class::<PyStructureAttribute>()?;
+    m.add_class::<PyStructureTreeElement>()?;
+    m.add_class::<PyStructureTree>()?;
+    m.add_class::<PyFormField>()?;
     m.add_class::<PyScreenshotResult>()?;
+    m.add_class::<PyScreenshotRect>()?;
+    m.add_class::<PyXfaPacket>()?;
     m.add_class::<PyPageComplexityStats>()?;
+    m.add_class::<PyLayoutComplexityStats>()?;
+    m.add_class::<PyRect>()?;
+    m.add_class::<PyVectorShape>()?;
+    m.add_class::<PyVectorLine>()?;
+    m.add_class::<PyVectorGraphics>()?;
     m.add_function(wrap_pyfunction!(run_cli, m)?)?;
     m.add_function(wrap_pyfunction!(search_items, m)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_metadata_round_trips_through_python_type() {
+        let item = liteparse::types::TextItem {
+            text: "A".into(),
+            font_height: Some(12.0),
+            font_ascent: Some(9.0),
+            font_descent: Some(-3.0),
+            font_weight: Some(700),
+            text_width: Some(8.0),
+            font_is_buggy: true,
+            mcid: Some(2),
+            fill_color: Some("ff112233".into()),
+            stroke_color: Some("ff445566".into()),
+            char_codes: vec![65, 32],
+            trailing_space_generated: true,
+            ..Default::default()
+        };
+
+        let py = PyTextItem::from_rust(item);
+        assert_eq!(py.char_codes, vec![65, 32]);
+        assert!(py.trailing_space_generated);
+        assert_eq!(py.fill_color.as_deref(), Some("ff112233"));
+
+        let round_trip = py.to_rust();
+        assert_eq!(round_trip.font_height, Some(12.0));
+        assert_eq!(round_trip.font_ascent, Some(9.0));
+        assert_eq!(round_trip.font_descent, Some(-3.0));
+        assert_eq!(round_trip.font_weight, Some(700));
+        assert_eq!(round_trip.text_width, Some(8.0));
+        assert!(round_trip.font_is_buggy);
+        assert_eq!(round_trip.mcid, Some(2));
+        assert_eq!(round_trip.stroke_color.as_deref(), Some("ff445566"));
+        assert_eq!(round_trip.char_codes, vec![65, 32]);
+        assert!(round_trip.trailing_space_generated);
+    }
+
+    #[test]
+    fn text_metadata_config_defaults_off_and_can_be_enabled() {
+        let py = PyLiteParseConfig::from_rust(&LiteParseConfig::default());
+        assert!(!py.extract_text_metadata);
+
+        let config = LiteParseConfig {
+            extract_text_metadata: true,
+            ..Default::default()
+        };
+        let py = PyLiteParseConfig::from_rust(&config);
+        assert!(py.extract_text_metadata);
+    }
+
+    #[test]
+    fn converts_vector_graphics_to_python_shape() {
+        let rust = liteparse::types::VectorGraphics {
+            shapes: vec![liteparse::types::VectorShape {
+                bbox: liteparse::types::Rect {
+                    x: 1.0,
+                    y: 2.0,
+                    width: 3.0,
+                    height: 4.0,
+                },
+                stroke: false,
+                stroke_color: None,
+                fill: true,
+                fill_color: Some("ffffffff".into()),
+                has_curve: false,
+            }],
+            lines: vec![],
+        };
+        let py = PyVectorGraphics::from_rust(rust);
+        assert_eq!(py.shapes[0].bbox.height, 4.0);
+        assert_eq!(py.shapes[0].fill_color.as_deref(), Some("ffffffff"));
+    }
 }
